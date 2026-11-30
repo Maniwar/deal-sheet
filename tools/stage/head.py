@@ -20,6 +20,7 @@ Python builds a plain-data payload (`build_payload`); the JavaScript only draws.
 from __future__ import annotations
 
 import re
+from statistics import median
 
 import calc
 import showcase
@@ -93,6 +94,99 @@ def split_pushback(text: str) -> dict:
     """'They say X. Reply: Y' as what the seller says and what to answer."""
     parts = re.split(r"\s*\bReply:\s*", text, maxsplit=1, flags=re.I)
     return {"say": parts[0].strip(), "reply": parts[1].strip() if len(parts) > 1 else ""}
+
+
+_ZIP = re.compile(r"\s+\d{5}(?:-\d{4})?$")
+
+
+def gearbox_word(text) -> str:
+    """The gearbox in a word, for the garage list: PDK, DCT, SMG, CVT, Manual or Automatic ('' when not stated)."""
+    words = str(text or "")
+    if re.search(r"\bPDK\b|doppelkupplung", words, re.I):
+        return "PDK"
+    for name in ("DCT", "SMG", "CVT"):
+        if re.search(rf"\b{name}\b", words, re.I):
+            return name
+    kind = calc.gearbox_kind(words)
+    return kind.title() if kind else ""
+
+
+def garage_view(cars: list[dict]) -> list[dict]:
+    """The garage as the switcher lists it, in the order it is shown.
+
+    Cars are grouped by make and model, groups in alphabetical order with a blank car and then the sample last.
+    Within a group the newest model year comes first, then trim, then listings before market checks, then price.
+    Each row carries what tells two similar cars apart at a glance: year, gearbox, miles, who is selling it and
+    where, the asking price and how far that sits from the median of the sales counted for it. A car typed in by
+    name, with no listing, is a market check and shows what that car typically sells for instead.
+
+    `cars` holds, for each car in the order it was added: id, active, sample, car, comps, and optionally thumb (a
+    small data URL), working (a search is running for it) and at (when it last changed). A car with the same VIN
+    or listing link as one above it is marked as a copy. Each row also carries what the list needs to sort and
+    search on the page: the price it is shown at, how far the asking price sits from the sales as a fraction of
+    them, when it last changed, and the words a search can match.
+    """
+    rows = []
+    for index, item in enumerate(cars):
+        car = item.get("car") or {}
+        make, model, trim = (str(car.get(k) or "").strip() for k in ("make", "model", "trim"))
+        year, ask, sample = calc.to_int(car.get("year")), calc.to_int(car.get("price")), bool(item.get("sample"))
+        blank = not (make or model) and not sample
+        sold = sorted(price for comp in item.get("comps") or []
+                      if isinstance(comp, dict) and comp.get("use", True) is not False
+                      and str(comp.get("status") or "").lower() == "sold"
+                      and (price := calc.to_int(comp.get("price"))) and price > 0)
+        typical = median(sold) if sold else None
+        seller = str(car.get("seller") or "").strip()
+        listed = bool(ask or str(car.get("url") or "").strip() or seller)
+        place = _ZIP.sub("", str(car.get("location") or "").strip())
+        meta = [bit for bit in ([] if listed or blank else ["Market check"]) +
+                [gearbox_word(car.get("transmission")), calc.miles_text(car.get("miles")), seller, place] if bit]
+
+        gap = None
+        if ask and typical:
+            diff, count = ask - typical, len(sold)
+            why = f"The asking price is {calc.money(abs(diff))} {'above' if diff > 0 else 'below'} the median of {count} sale{'s' if count != 1 else ''}, {calc.money(typical)}."
+            if abs(diff) < 250:
+                gap = {"text": "At market", "tone": "flat", "why": f"The asking price is in line with the median of {count} sale{'s' if count != 1 else ''}, {calc.money(typical)}."}
+            else:
+                gap = {"text": f"{calc.short_money(abs(diff))} {'over' if diff > 0 else 'under'}", "tone": "up" if diff > 0 else "down", "why": why}
+        if ask:
+            price, price_note = calc.money(ask), ""
+        elif typical:
+            price, price_note = calc.money(typical), "typical sale"
+        else:
+            price, price_note = "", ""
+
+        words = [year, make, model, trim, car.get("body"), car.get("transmission"), gearbox_word(car.get("transmission")),
+                 car.get("drivetrain"), car.get("exterior"), car.get("interior"), seller, place, car.get("vin"),
+                 calc.host_of(str(car.get("url") or "")), "" if listed or blank else "market check", "sample" if sample else ""]
+        name = " ".join(str(bit) for bit in (year, model, trim) if bit) or ("New car" if blank else calc.car_title(car))
+        group = "Sample" if sample else "New car" if blank else " ".join(bit for bit in (make, model) if bit)
+        rank = 2 if sample else 1 if blank else 0
+        rows.append({
+            "id": str(item.get("id") or ""), "active": bool(item.get("active")), "sample": sample, "blank": blank,
+            "group": group, "name": name, "label": ("Sample: " if sample else "") + (" ".join(b for b in (model, trim) if b) or name),
+            "title": calc.car_title(car) if not blank else "New car",
+            "meta": " · ".join(meta), "price": price, "priceNote": price_note, "gap": gap, "listed": listed,
+            "thumb": str(item.get("thumb") or ""), "working": bool(item.get("working")),
+            "priceValue": ask or typical or None, "diffPct": round((ask - typical) / typical, 4) if ask and typical else None,
+            "at": float(item.get("at") or 0), "search": " ".join(str(w).strip().lower() for w in words if w and str(w).strip()),
+            "_key": (rank, make.lower(), model.lower(), -(year or 0), trim.lower(), 0 if listed else 1, ask or 0, index),
+            "_same": {mark for mark in ("vin:" + calc.clean_vin(car.get("vin")) if calc.clean_vin(car.get("vin")) else "",
+                                        "url:" + calc.normalize_url(str(car.get("url") or ""))
+                                        if calc.normalize_url(str(car.get("url") or "")) else "") if mark},
+        })
+    rows.sort(key=lambda row: row["_key"])
+    seen: set[str] = set()
+    for row in rows:                       # the same listing twice: every copy after the first is marked, to tidy up
+        del row["_key"]
+        marks = row.pop("_same")
+        if row["sample"]:                  # the sample is nobody's copy
+            marks = set()
+        row["copy"] = bool(marks & seen)
+        seen |= marks
+    return rows
 
 
 def build_payload(car: dict, comps: list[dict], offer: dict, settings: dict, *, flags: dict,

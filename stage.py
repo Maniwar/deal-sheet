@@ -20,6 +20,7 @@ Python builds a plain-data payload (`build_payload`); the JavaScript only draws.
 from __future__ import annotations
 
 import re
+from statistics import median
 
 import calc
 import showcase
@@ -93,6 +94,99 @@ def split_pushback(text: str) -> dict:
     """'They say X. Reply: Y' as what the seller says and what to answer."""
     parts = re.split(r"\s*\bReply:\s*", text, maxsplit=1, flags=re.I)
     return {"say": parts[0].strip(), "reply": parts[1].strip() if len(parts) > 1 else ""}
+
+
+_ZIP = re.compile(r"\s+\d{5}(?:-\d{4})?$")
+
+
+def gearbox_word(text) -> str:
+    """The gearbox in a word, for the garage list: PDK, DCT, SMG, CVT, Manual or Automatic ('' when not stated)."""
+    words = str(text or "")
+    if re.search(r"\bPDK\b|doppelkupplung", words, re.I):
+        return "PDK"
+    for name in ("DCT", "SMG", "CVT"):
+        if re.search(rf"\b{name}\b", words, re.I):
+            return name
+    kind = calc.gearbox_kind(words)
+    return kind.title() if kind else ""
+
+
+def garage_view(cars: list[dict]) -> list[dict]:
+    """The garage as the switcher lists it, in the order it is shown.
+
+    Cars are grouped by make and model, groups in alphabetical order with a blank car and then the sample last.
+    Within a group the newest model year comes first, then trim, then listings before market checks, then price.
+    Each row carries what tells two similar cars apart at a glance: year, gearbox, miles, who is selling it and
+    where, the asking price and how far that sits from the median of the sales counted for it. A car typed in by
+    name, with no listing, is a market check and shows what that car typically sells for instead.
+
+    `cars` holds, for each car in the order it was added: id, active, sample, car, comps, and optionally thumb (a
+    small data URL), working (a search is running for it) and at (when it last changed). A car with the same VIN
+    or listing link as one above it is marked as a copy. Each row also carries what the list needs to sort and
+    search on the page: the price it is shown at, how far the asking price sits from the sales as a fraction of
+    them, when it last changed, and the words a search can match.
+    """
+    rows = []
+    for index, item in enumerate(cars):
+        car = item.get("car") or {}
+        make, model, trim = (str(car.get(k) or "").strip() for k in ("make", "model", "trim"))
+        year, ask, sample = calc.to_int(car.get("year")), calc.to_int(car.get("price")), bool(item.get("sample"))
+        blank = not (make or model) and not sample
+        sold = sorted(price for comp in item.get("comps") or []
+                      if isinstance(comp, dict) and comp.get("use", True) is not False
+                      and str(comp.get("status") or "").lower() == "sold"
+                      and (price := calc.to_int(comp.get("price"))) and price > 0)
+        typical = median(sold) if sold else None
+        seller = str(car.get("seller") or "").strip()
+        listed = bool(ask or str(car.get("url") or "").strip() or seller)
+        place = _ZIP.sub("", str(car.get("location") or "").strip())
+        meta = [bit for bit in ([] if listed or blank else ["Market check"]) +
+                [gearbox_word(car.get("transmission")), calc.miles_text(car.get("miles")), seller, place] if bit]
+
+        gap = None
+        if ask and typical:
+            diff, count = ask - typical, len(sold)
+            why = f"The asking price is {calc.money(abs(diff))} {'above' if diff > 0 else 'below'} the median of {count} sale{'s' if count != 1 else ''}, {calc.money(typical)}."
+            if abs(diff) < 250:
+                gap = {"text": "At market", "tone": "flat", "why": f"The asking price is in line with the median of {count} sale{'s' if count != 1 else ''}, {calc.money(typical)}."}
+            else:
+                gap = {"text": f"{calc.short_money(abs(diff))} {'over' if diff > 0 else 'under'}", "tone": "up" if diff > 0 else "down", "why": why}
+        if ask:
+            price, price_note = calc.money(ask), ""
+        elif typical:
+            price, price_note = calc.money(typical), "typical sale"
+        else:
+            price, price_note = "", ""
+
+        words = [year, make, model, trim, car.get("body"), car.get("transmission"), gearbox_word(car.get("transmission")),
+                 car.get("drivetrain"), car.get("exterior"), car.get("interior"), seller, place, car.get("vin"),
+                 calc.host_of(str(car.get("url") or "")), "" if listed or blank else "market check", "sample" if sample else ""]
+        name = " ".join(str(bit) for bit in (year, model, trim) if bit) or ("New car" if blank else calc.car_title(car))
+        group = "Sample" if sample else "New car" if blank else " ".join(bit for bit in (make, model) if bit)
+        rank = 2 if sample else 1 if blank else 0
+        rows.append({
+            "id": str(item.get("id") or ""), "active": bool(item.get("active")), "sample": sample, "blank": blank,
+            "group": group, "name": name, "label": ("Sample: " if sample else "") + (" ".join(b for b in (model, trim) if b) or name),
+            "title": calc.car_title(car) if not blank else "New car",
+            "meta": " · ".join(meta), "price": price, "priceNote": price_note, "gap": gap, "listed": listed,
+            "thumb": str(item.get("thumb") or ""), "working": bool(item.get("working")),
+            "priceValue": ask or typical or None, "diffPct": round((ask - typical) / typical, 4) if ask and typical else None,
+            "at": float(item.get("at") or 0), "search": " ".join(str(w).strip().lower() for w in words if w and str(w).strip()),
+            "_key": (rank, make.lower(), model.lower(), -(year or 0), trim.lower(), 0 if listed else 1, ask or 0, index),
+            "_same": {mark for mark in ("vin:" + calc.clean_vin(car.get("vin")) if calc.clean_vin(car.get("vin")) else "",
+                                        "url:" + calc.normalize_url(str(car.get("url") or ""))
+                                        if calc.normalize_url(str(car.get("url") or "")) else "") if mark},
+        })
+    rows.sort(key=lambda row: row["_key"])
+    seen: set[str] = set()
+    for row in rows:                       # the same listing twice: every copy after the first is marked, to tidy up
+        del row["_key"]
+        marks = row.pop("_same")
+        if row["sample"]:                  # the sample is nobody's copy
+            marks = set()
+        row["copy"] = bool(marks & seen)
+        seen |= marks
+    return rows
 
 
 def build_payload(car: dict, comps: list[dict], offer: dict, settings: dict, *, flags: dict,
@@ -326,6 +420,8 @@ HTML = r"""
   <nav class="tabs"></nav>
   <footer class="dock"><div class="dockbar"></div><div class="credit" hidden></div></footer>
   <div class="pop" hidden></div>
+  <div class="gscrim" hidden></div>
+  <div class="gpanel" hidden role="dialog" aria-label="Your garage"></div>
   <div class="scrim" hidden></div>
   <aside class="sheet" aria-hidden="true">
     <div class="sheet-head"><div class="sheet-tabs"></div><button class="icon close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
@@ -360,13 +456,93 @@ a{color:inherit}
 /* top bar */
 .top{display:flex;align-items:center;gap:10px;padding:12px 14px 4px}
 .brand{font:700 10.5px var(--sans);letter-spacing:.24em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
-.garage{flex:1;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px 0}
-.garage::-webkit-scrollbar{display:none}
-.chip{flex:none;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);font:500 12.5px var(--sans);color:var(--mute);white-space:nowrap;max-width:210px;overflow:hidden;text-overflow:ellipsis;transition:all .2s}
-.chip.on{color:var(--ink);border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.12)}
-.chip.add{color:var(--ink);border-style:dashed}
-.chipx{flex:none;min-width:30px;height:30px;margin-left:-2px;align-self:center;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--mute);font:500 15px/1 var(--sans);transition:all .2s}
-.chipx.sure{padding:0 11px;color:var(--warn);border-color:rgba(245,184,74,.5);font-size:12px}
+.garage{flex:1;display:flex;align-items:center;gap:8px;min-width:0}
+.gbtn{flex:none;display:flex;align-items:center;gap:7px;height:34px;padding:0 10px 0 11px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.07);font:600 13px var(--sans);color:var(--ink);transition:background .15s,border-color .15s}
+.gbtn:hover,.gbtn.open{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.38)}
+.gbtn>svg:first-child{width:16px;height:16px;color:var(--mute)}
+.gcount{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:rgba(255,255,255,.14);font:600 11.5px/20px var(--sans);text-align:center;font-variant-numeric:tabular-nums}
+.gbtn .chev{width:12px;height:12px;color:var(--mute);transition:transform .2s}
+.gbtn.open .chev{transform:rotate(180deg)}
+.gstep{flex:none;display:flex;align-items:center;height:34px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+.gstep button{width:32px;height:32px;display:grid;place-items:center;color:var(--ink);border-radius:999px}
+.gstep button:not(:disabled):hover{background:rgba(255,255,255,.1)}
+.gstep button:disabled{color:var(--dim);opacity:.45;cursor:default}
+.gstep svg{width:14px;height:14px}
+.gpos{font:500 12px var(--sans);color:var(--mute);min-width:28px;text-align:center;font-variant-numeric:tabular-nums}
+.gpos i{font-style:normal;opacity:.5;margin:0 1px}
+.gadd{flex:none;margin-left:auto;height:34px;padding:0 13px 0 11px;border-radius:999px;border:1px dashed rgba(255,255,255,.3);font:600 12.5px var(--sans);color:var(--ink);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.gadd:hover{border-color:rgba(255,255,255,.55);background:rgba(255,255,255,.06)}
+.gadd svg{width:13px;height:13px}
+@media (max-width:519px){.brand{display:none}.top{gap:8px}.gadd{width:34px;padding:0;justify-content:center}.gadd span{display:none}}
+
+/* the open garage */
+.gscrim{position:absolute;inset:0;z-index:15;background:rgba(0,0,0,.42)}
+.gpanel{position:absolute;z-index:16;top:54px;left:10px;right:10px;max-height:min(640px,calc(100% - 70px));display:flex;flex-direction:column;border-radius:18px;background:rgba(17,18,22,.97);border:1px solid rgba(255,255,255,.16);box-shadow:0 24px 70px rgba(0,0,0,.7);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);overflow:hidden;animation:gpin .16s ease-out}
+.gpanel[hidden],.gscrim[hidden]{display:none}
+@keyframes gpin{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.gp-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 12px 6px 16px}
+.gp-head b{display:block;font:700 15px var(--sans)}
+.gp-head span{font:400 12px var(--sans);color:var(--mute)}
+.gp-tools{display:flex;align-items:center;gap:8px}
+.gp-edit{display:none;height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--line);font:600 12.5px var(--sans);color:var(--ink)}
+.gp-edit[aria-pressed="true"]{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.4)}
+.gp-edit[hidden]{display:none!important}
+.gp-find{flex:none;display:flex;flex-direction:column;gap:8px;padding:6px 16px 6px}
+.gp-find[hidden]{display:none}
+.gp-search{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:var(--dim);cursor:text}
+.gp-search:focus-within{border-color:rgba(255,255,255,.42);background:rgba(255,255,255,.08);color:var(--mute)}
+.gp-search svg{flex:none;width:16px;height:16px}
+.gp-search input{flex:1;min-width:0;height:100%;border:0;outline:0;padding:0;background:none;color:var(--ink);font:400 16px var(--sans)}
+.gp-search input::placeholder{color:var(--dim)}
+.gp-search input::-webkit-search-cancel-button{filter:invert(1) brightness(.75)}
+.gp-sort{display:flex;align-items:center;gap:3px;padding:3px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.gp-sort span{padding:0 8px 0 7px;font:700 9.5px var(--sans);letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.gp-sort button{flex:1;height:28px;border-radius:9px;font:600 12px var(--sans);color:var(--mute);transition:background .15s,color .15s}
+.gp-sort button:hover{color:var(--ink)}
+.gp-sort button[aria-pressed="true"]{background:rgba(255,255,255,.14);color:var(--ink)}
+.gp-group.flat{padding-top:6px}
+.gp-none{padding:26px 12px;text-align:center;font:400 13px/1.45 var(--sans);color:var(--mute)}
+.gp-list{position:relative;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 8px 6px}
+.gp-group+.gp-group{margin-top:4px}
+.gp-gname{position:sticky;top:0;z-index:1;margin:0;display:flex;align-items:center;gap:8px;padding:10px 8px 6px;font:700 10px var(--sans);letter-spacing:.18em;text-transform:uppercase;color:var(--dim);background:rgb(17,18,22)}
+.gp-gname span{font:600 10px/1 var(--sans);letter-spacing:0;color:var(--mute);padding:3px 6px;border-radius:999px;background:rgba(255,255,255,.08)}
+.gp-row{position:relative;display:flex;align-items:center;border-radius:12px;transition:background .15s,opacity .2s}
+.gp-row+.gp-row{margin-top:2px}
+.gp-row:hover{background:rgba(255,255,255,.05)}
+.gp-row.on{background:rgba(255,255,255,.09);box-shadow:inset 0 0 0 1px rgba(255,255,255,.16)}
+.gp-row.on::before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.gp-row.going{opacity:.35;pointer-events:none}
+.gp-pick{flex:1;min-width:0;display:flex;align-items:center;gap:11px;padding:8px 4px 8px 9px;text-align:left;border-radius:12px}
+.gp-pick:focus-visible{outline:2px solid rgba(255,255,255,.5);outline-offset:-2px}
+.gp-thumb{flex:none;width:64px;height:48px;border-radius:8px;overflow:hidden;display:grid;place-items:center;color:var(--dim);background:linear-gradient(160deg,#2b2e35,#17181c);border:1px solid rgba(255,255,255,.08)}
+.gp-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.gp-thumb svg{width:38px;height:19px;opacity:.75}
+.gp-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.gp-name{font:600 14px/1.25 var(--sans);color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.gp-meta{font:400 12px/1.35 var(--sans);color:var(--mute);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.gp-work{display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px;animation:gpwork 1.2s ease-in-out infinite}
+@keyframes gpwork{50%{opacity:.25}}
+.gp-price{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:4px;padding-left:2px}
+.gp-price b{font:600 14px var(--sans);font-variant-numeric:tabular-nums;white-space:nowrap}
+.gp-price b.none{font-weight:400;font-size:12px;color:var(--dim)}
+.gp-gap{font:600 11px var(--sans);font-style:normal;padding:2px 7px;border-radius:999px;white-space:nowrap;color:var(--mute);background:rgba(255,255,255,.07)}
+.gp-gap.up{color:var(--warn);background:rgba(245,184,74,.12)}
+.gp-gap.down{color:#7ee8bd;background:rgba(52,211,153,.12)}
+.gp-copy{font:600 10px var(--sans);font-style:normal;letter-spacing:.04em;padding:2px 6px;border-radius:999px;vertical-align:2px;color:var(--mute);border:1px solid var(--line)}
+.gp-note{font:400 11.5px var(--sans);font-style:normal;color:var(--dim);white-space:nowrap}
+.gp-drop{flex:none;width:34px;height:34px;margin:0 4px 0 2px;border-radius:10px;display:grid;place-items:center;color:var(--dim);opacity:.5;transition:opacity .15s,color .15s,background .15s}
+.gp-drop svg{width:16px;height:16px}
+.gp-row:hover .gp-drop,.gp-drop:focus-visible{opacity:1}
+.gp-drop:hover{color:var(--warn);background:rgba(245,184,74,.1)}
+.gp-drop.sure{width:auto;padding:0 10px;opacity:1;color:var(--warn);background:rgba(245,184,74,.14);font:600 12px var(--sans);white-space:nowrap}
+@media (hover:none){.gp-drop{opacity:.75}}
+/* a phone has no room for a bin on every row: Edit shows them, in place of the prices */
+@media (max-width:519px){.gp-edit{display:block}.gp-drop{display:none}.gpanel.editing .gp-drop{display:grid;opacity:1}.gpanel.editing .gp-price{display:none}.gp-pick{gap:10px}.gp-thumb{width:56px;height:42px}}
+.gp-add{flex:none;display:flex;align-items:center;gap:11px;margin:4px 8px 8px;padding:10px 12px;border-radius:12px;border:1px dashed rgba(255,255,255,.24);text-align:left;color:var(--ink)}
+.gp-add:hover{border-color:rgba(255,255,255,.5);background:rgba(255,255,255,.04)}
+.gp-add>svg{flex:none;width:16px;height:16px;margin:0 22px 0 22px}
+.gp-add span{font:400 12px/1.35 var(--sans);color:var(--mute)}
+.gp-add b{display:block;font:600 13.5px var(--sans);color:var(--ink)}
 .icon{flex:none;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--mute);border:1px solid var(--line);background:rgba(255,255,255,.04)}
 .icon svg{width:17px;height:17px}
 
@@ -687,6 +863,8 @@ button.opt{cursor:pointer}
   .photo:not([hidden]){display:block;right:40px;top:50%;transform:translateY(-50%);width:clamp(200px,21vw,300px);aspect-ratio:4/3}
   .sheet{left:auto;top:0;bottom:0;width:460px;height:100%;border-radius:0;border-top:0;border-left:1px solid rgba(255,255,255,.18);transform:translateX(103%)}
   .credit .long{display:inline}
+  .gscrim{background:rgba(0,0,0,.18)}
+  .gpanel{right:auto;width:480px;max-height:min(680px,calc(100% - 90px))}
 }
 /* short laptop windows: smaller headline so the whole screen still fits */
 @media (min-width:900px) and (max-height:780px){.title{font-size:40px}.verdict .num{font-size:50px}.head,.verdict{padding-top:6px}.stage{grid-template-rows:auto auto minmax(170px,1fr) auto auto auto}}
@@ -723,6 +901,15 @@ const money = (v) => "$" + Math.round(v).toLocaleString("en-US");
 const ARROW = '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9 9 3M4.2 3H9v4.8"/></svg>';
 const ICON_SEND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
 const ICON_PIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="m5 17 5-4.5 3.5 3 2.5-2 3.5 3.5"/></svg>';
+const ICON_GARAGE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 20V9.6L12 4l8.5 5.6V20"/><path d="M7 20v-7.5h10V20M7 16.2h10"/></svg>';
+const ICON_CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>';
+const ICON_PREV = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>';
+const ICON_NEXT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+const ICON_PLUS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
+const ICON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+const ICON_BIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5"/></svg>';
+const ICON_FIND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg>';
+const ICON_CAR = '<svg viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17.5h3.6M15.4 17.5h17.2M39.4 17.5H43v-3.6c0-1.3-.9-2.4-2.2-2.7l-5.6-1.3-5.4-4.4c-.6-.5-1.3-.7-2-.7h-9.6c-.9 0-1.7.4-2.3 1.1L12.4 10l-5.3 1.2C5.9 11.5 5 12.6 5 13.9z"/><circle cx="12" cy="17.5" r="3.4"/><circle cx="36" cy="17.5" r="3.4"/></svg>';
 const STEPS = ["Reading the listing", "Finding recent sales", "Working out your offer", "Writing the message"];
 const KEY_SLOT = "dealsheet.key";
 const PREFS_SLOT = "dealsheet.prefs";
@@ -771,7 +958,7 @@ function create(root) {
   const S = { d: {}, offer: {}, busy: false, shot: "", tab: "", outbox: [], waiting: false, remember: true, known: new Set() };   /* known: the cars this page has shown */
   const el = { garage: $(".garage"), head: $(".head"), verdict: $(".verdict"), rail: $(".rail"), legend: $(".legend"), track: $(".track"), nums: $(".nums"),
     tabs: $(".tabs"), dock: $(".dockbar"), pop: $(".pop"), sheet: $(".sheet"), sheetTabs: $(".sheet-tabs"), sheetBody: $(".sheet-body"),
-    scrim: $(".scrim"), light: $(".lightbox"), toast: $(".toast"), photo: $(".photo"), progress: $(".progress"), empty: $(".empty"), live: $(".liveview"), shadow: $(".liveshadow"), zone: $(".zone"), picker: $(".pick3d") };
+    scrim: $(".scrim"), gpanel: $(".gpanel"), gscrim: $(".gscrim"), light: $(".lightbox"), toast: $(".toast"), photo: $(".photo"), progress: $(".progress"), empty: $(".empty"), live: $(".liveview"), shadow: $(".liveshadow"), zone: $(".zone"), picker: $(".pick3d") };
 
   /* one message to Python at a time: each one makes the app run again */
   /* A name for this browser, kept on the device. Work it starts is filed under it on the server, so a page that
@@ -789,33 +976,168 @@ function create(root) {
   el.toast.onclick = () => { el.toast.hidden = true; };
   S.toastOut = (text) => toast(text, true, 12000);
 
-  /* ---------- top bar ---------- */
+  /* ---------- top bar: the garage ---------- */
+  /* One button opens the garage: every car, grouped by make and model, with what tells similar cars apart (year,
+     gearbox, miles, seller, price and how it sits against the sales). The arrows beside it step through the cars in
+     that same order. Python sends the cars already sorted and grouped; this only draws them. */
+  const SORTS = [["model", "Model"], ["price", "Price"], ["deal", "Deal"], ["recent", "Recent"]], SORT_SLOT = "dealsheet.garageSort";
+  S.gSort = (() => { try { const v = localStorage.getItem(SORT_SLOT); return SORTS.some(([k]) => k === v) ? v : "model"; } catch (e) { return "model"; } })();
+  /* The cars in the order the list and the arrows use. Python sends them by model (grouped, newest year first); the
+     other orders are made here: price low to high, the best deal (furthest under the sales) first, or the car last
+     worked on first. A blank car and the sample stay at the end, and ties keep the model order. */
+  function sortedCars(cars) {
+    const list = cars.slice(), last = (c) => (c.sample ? 2 : c.blank ? 1 : 0), none = (v) => (v === null || v === undefined ? 1 : 0);
+    const by = {
+      price: (a, b) => none(a.priceValue) - none(b.priceValue) || (a.priceValue || 0) - (b.priceValue || 0),
+      deal: (a, b) => none(a.diffPct) - none(b.diffPct) || (a.diffPct || 0) - (b.diffPct || 0),
+      recent: (a, b) => (b.at || 0) - (a.at || 0),
+    }[S.gSort];
+    if (by) list.sort((a, b) => last(a) - last(b) || by(a, b));
+    return list;
+  }
+  /* every word typed must appear somewhere in the car: its name, model, seller, city, colour, gearbox or VIN */
+  const matches = (c, words) => { const hay = (c.search || "") + " " + String(c.name || "").toLowerCase() + " " + String(c.group || "").toLowerCase(); return words.every((w) => hay.includes(w)); };
+
   function paintTop(d) {
-    /* the car on screen carries a small cross: two taps take it out of the garage */
-    const chips = (d.garage || []).map((c) => `<button type="button" class="chip${c.active ? " on" : ""}" data-id="${esc(c.id)}">${esc(c.label)}</button>` +
-      (c.active && (d.hasCar || (d.garage || []).length > 1) ? `<button type="button" class="chipx" data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.label)} from the garage">×</button>` : "")).join("");
-    el.garage.innerHTML = chips + '<button type="button" class="chip add" data-add="1">+ Add a car</button>';
-    /* keep the car on screen, and the cross that removes it, in view: the row scrolls sideways */
-    const on = el.garage.querySelector(".chip.on"), cross = el.garage.querySelector(".chipx") || on;
-    if (on) {
-      const left = on.offsetLeft - el.garage.offsetLeft, right = cross.offsetLeft - el.garage.offsetLeft + cross.offsetWidth, room = el.garage.clientWidth;
-      if (right > el.garage.scrollLeft + room) el.garage.scrollLeft = right - room + 6;
-      if (left < el.garage.scrollLeft) el.garage.scrollLeft = Math.max(0, left - 6);
+    const key = JSON.stringify([d.garage, !!S.gOpen, !!S.gEdit, S.dropping || "", S.gSort]);
+    if (key === S.topKey) return;                     /* unchanged: keep what is on screen, a half-confirmed remove included */
+    S.topKey = key;
+    const cars = sortedCars(d.garage || []), n = cars.length, at = cars.findIndex((c) => c.active);
+    const prev = at > 0 ? cars[at - 1] : null, next = at >= 0 && at < n - 1 ? cars[at + 1] : null;
+    const step = (c, cls, icon, word) => `<button type="button" class="${cls}" data-id="${c ? esc(c.id) : ""}"${c ? "" : " disabled"} aria-label="${c ? word + " car: " + esc(c.title) : "No " + word.toLowerCase() + " car"}" title="${c ? word + ": " + esc(c.title) : ""}">${icon}</button>`;
+    el.garage.innerHTML =
+      `<button type="button" class="gbtn${S.gOpen ? " open" : ""}" aria-haspopup="dialog" aria-expanded="${S.gOpen ? "true" : "false"}">${ICON_GARAGE}<span class="gword">Garage</span><span class="gcount">${n}</span>${ICON_CHEV}</button>` +
+      (n > 1 ? `<span class="gstep">${step(prev, "gprev", ICON_PREV, "Previous")}<span class="gpos" aria-hidden="true">${at + 1}<i>/</i>${n}</span>${step(next, "gnext", ICON_NEXT, "Next")}</span>` : "") +
+      `<button type="button" class="gadd" aria-label="Add a car">${ICON_PLUS}<span>Add a car</span></button>`;
+    paintGarage(d);
+  }
+  /* the open garage: a search box, the order, and one row per car with the car on screen marked */
+  function paintGarage(d) {
+    el.gpanel.hidden = el.gscrim.hidden = !S.gOpen;
+    el.gpanel.classList.toggle("editing", !!S.gEdit);
+    if (!S.gOpen) { el.gpanel.innerHTML = ""; return; }
+    const cars = d.garage || [], groups = [...new Set(cars.map((c) => c.group))];
+    const models = groups.filter((g) => cars.some((c) => c.group === g && !c.sample && !c.blank)).length;     /* the sample is not one of yours */
+    if (!el.gpanel.querySelector(".gp-list")) {       /* drawn once per opening, so typing in the search box is never interrupted */
+      el.gpanel.innerHTML =
+        `<div class="gp-head"><div><b>Your garage</b><span class="gp-count"></span></div>` +
+        `<span class="gp-tools"><button type="button" class="gp-edit"></button><button type="button" class="icon gp-close" aria-label="Close the garage">${ICON_X}</button></span></div>` +
+        `<div class="gp-find"><label class="gp-search">${ICON_FIND}<input type="search" placeholder="Find a car: model, seller, city, VIN" aria-label="Find a car" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>` +
+        `<div class="gp-sort" role="group" aria-label="Sort by"><span>Sort</span>${SORTS.map(([k, t]) => `<button type="button" data-sort="${k}">${t}</button>`).join("")}</div></div>` +
+        `<div class="gp-list"></div>` +
+        `<button type="button" class="gp-add">${ICON_PLUS}<span><b>Add a car</b>Paste a listing link or a screenshot, or type a car's name</span></button>`;
+      const input = el.gpanel.querySelector(".gp-search input");
+      input.value = S.gQuery || "";
+      input.addEventListener("input", () => { S.gQuery = input.value; paintList(); el.gpanel.querySelector(".gp-list").scrollTop = 0; });
     }
+    el.gpanel.querySelector(".gp-count").textContent = `${cars.length} car${cars.length === 1 ? "" : "s"}${models > 1 ? " · " + models + " models" : ""}`;
+    const edit = el.gpanel.querySelector(".gp-edit");
+    edit.hidden = cars.length === 1 && cars[0].blank; edit.textContent = S.gEdit ? "Done" : "Edit"; edit.setAttribute("aria-pressed", S.gEdit ? "true" : "false");
+    el.gpanel.querySelector(".gp-find").hidden = cars.length < 3;          /* one or two cars need no finding */
+    el.gpanel.querySelectorAll(".gp-sort button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.sort === S.gSort ? "true" : "false"));
+    paintList();
+  }
+  function paintList() {
+    const box = el.gpanel.querySelector(".gp-list"); if (!box) return;
+    const all = S.d.garage || [], typed = String(S.gQuery || "").trim(), words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+    const cars = sortedCars(all).filter((c) => !words.length || matches(c, words));
+    const canDrop = (c) => !(c.blank && all.length === 1);
+    const row = (c) => `<div class="gp-row${c.active ? " on" : ""}${S.dropping === c.id ? " going" : ""}" data-id="${esc(c.id)}">` +
+      `<button type="button" class="gp-pick" data-id="${esc(c.id)}"${c.active ? ' aria-current="true"' : ""} title="${esc(c.title)}">` +
+        `<span class="gp-thumb">${c.thumb ? `<img alt="" src="${esc(c.thumb)}">` : ICON_CAR}</span>` +
+        `<span class="gp-main"><span class="gp-name">${esc(c.name)}${c.copy ? ' <i class="gp-copy" title="Another car in the garage has the same VIN or listing link">Copy</i>' : ""}</span>` +
+          `<span class="gp-meta">${c.working ? '<i class="gp-work"></i>Searching · ' : ""}${esc(c.meta || (c.blank ? "Paste a link or a screenshot, or name the car" : ""))}</span></span>` +
+        `<span class="gp-price">${c.price ? `<b>${esc(c.price)}</b>` : `<b class="none">${c.blank ? "" : "No price"}</b>`}` +
+          (c.gap ? `<i class="gp-gap ${esc(c.gap.tone)}" title="${esc(c.gap.why)}">${esc(c.gap.text)}</i>` : c.priceNote ? `<i class="gp-note">${esc(c.priceNote)}</i>` : "") + `</span>` +
+      `</button>` +
+      (canDrop(c) ? `<button type="button" class="gp-drop" data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.title)} from the garage" title="Remove from the garage">${ICON_BIN}</button>` : "") +
+      `</div>`;
+    let html = "";
+    if (!cars.length) html = `<div class="gp-none">No car matches “${esc(typed)}”.</div>`;
+    else if (S.gSort === "model") {
+      for (const g of [...new Set(cars.map((c) => c.group))]) {
+        const mine = cars.filter((c) => c.group === g);
+        html += `<section class="gp-group"><h4 class="gp-gname">${esc(g)}<span>${mine.length}</span></h4>${mine.map(row).join("")}</section>`;
+      }
+    } else html = `<section class="gp-group flat">${cars.map(row).join("")}</section>`;
+    const y = box.scrollTop; box.innerHTML = html; box.scrollTop = y;
+  }
+  function placeGarage() {
+    const top = $(".top"), btn = el.garage.querySelector(".gbtn"), wide = root.clientWidth >= 900;
+    el.gpanel.style.top = (top.offsetTop + top.offsetHeight + 4) + "px";
+    el.gpanel.style.left = wide && btn ? Math.max(10, btn.getBoundingClientRect().left - root.getBoundingClientRect().left) + "px" : "";
+  }
+  function setGarageOpen(open) {
+    if (!!S.gOpen === !!open) return;
+    S.gOpen = !!open; S.gEdit = false; S.dropping = ""; S.gQuery = "";
+    paintTop(S.d);
+    if (!open) return;
+    placeGarage();
+    /* open at the top; scroll only as far as it takes to bring the car on screen into view */
+    const on = el.gpanel.querySelector(".gp-row.on"), box = el.gpanel.querySelector(".gp-list");
+    box.scrollTop = 0;
+    if (on && on.offsetTop + on.offsetHeight > box.clientHeight) box.scrollTop = on.offsetTop - box.clientHeight / 2 + on.offsetHeight / 2;
+    const find = el.gpanel.querySelector(".gp-find:not([hidden]) input");
+    const focus = find || el.gpanel.querySelector(".gp-row.on .gp-pick") || el.gpanel.querySelector(".gp-pick");
+    if (focus && matchMedia("(hover:hover)").matches) focus.focus({ preventScroll: true });     /* a phone keeps its keyboard down until asked */
+  }
+  /* show another car: the header moves to it at once; the screen follows when the server has it */
+  function pickCar(id) {
+    if (!id || id === S.d.activeId) return;
+    if (S.busy) { toast("A car is being built. You can switch once it is ready."); return; }
+    (S.d.garage || []).forEach((c) => { c.active = c.id === id; });
+    S.d.activeId = id; S.switching = id; S.switchAt = Date.now();
+    paintTop(S.d); post("switch", id);
   }
   el.garage.onclick = (e) => {
-    const x = e.target.closest(".chipx");
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.classList.contains("gbtn")) { setGarageOpen(!S.gOpen); return; }
+    if (b.classList.contains("gadd")) { setGarageOpen(false); focusBar(); return; }
+    if (b.dataset.id) pickCar(b.dataset.id);
+  };
+  el.gscrim.onclick = () => setGarageOpen(false);
+  el.gpanel.onclick = (e) => {
+    /* take a car out of the garage: a second tap confirms */
+    const x = e.target.closest(".gp-drop");
     if (x) {
-      if (S.busy) return;
-      if (x.dataset.sure) { x.disabled = true; S.switching = "-"; post("remove", { id: x.dataset.drop, at: Date.now() }); return; }
-      x.dataset.sure = "1"; x.textContent = "Remove?"; x.classList.add("sure");
-      setTimeout(() => { if (x.isConnected) { delete x.dataset.sure; x.textContent = "×"; x.classList.remove("sure"); } }, 4000);
+      if (S.busy) { toast("A car is being built. You can remove cars once it is ready."); return; }
+      if (x.dataset.sure) { x.disabled = true; S.dropping = x.dataset.drop; x.closest(".gp-row").classList.add("going"); S.switching = "-"; post("remove", { id: x.dataset.drop, at: Date.now() }); return; }
+      el.gpanel.querySelectorAll(".gp-drop.sure").forEach((o) => { delete o.dataset.sure; o.classList.remove("sure"); o.innerHTML = ICON_BIN; });
+      x.dataset.sure = "1"; x.classList.add("sure"); x.textContent = "Remove?";
+      setTimeout(() => { if (x.isConnected && !x.disabled) { delete x.dataset.sure; x.classList.remove("sure"); x.innerHTML = ICON_BIN; } }, 4000);
       return;
     }
-    const b = e.target.closest(".chip"); if (!b || S.busy) return;
-    if (b.dataset.add) { focusBar(); return; }
-    if (!b.classList.contains("on")) { el.garage.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === b)); S.switching = b.dataset.id; post("switch", b.dataset.id); }
+    if (e.target.closest(".gp-close")) { setGarageOpen(false); return; }
+    const order = e.target.closest("[data-sort]");
+    if (order) {
+      S.gSort = order.dataset.sort; try { localStorage.setItem(SORT_SLOT, S.gSort); } catch (e2) { /* remembered for this visit only */ }
+      paintTop(S.d); el.gpanel.querySelector(".gp-list").scrollTop = 0; return;
+    }
+    if (e.target.closest(".gp-edit")) { S.gEdit = !S.gEdit; paintTop(S.d); return; }
+    if (e.target.closest(".gp-add")) { setGarageOpen(false); focusBar(); return; }
+    const p = e.target.closest(".gp-pick");
+    if (p) { pickCar(p.dataset.id); setGarageOpen(false); }
   };
+  /* Escape clears the search, then closes; Enter in the search box shows the first car found; the up and down
+     arrows move between the search box and the cars */
+  el.gpanel.addEventListener("keydown", (e) => {
+    const find = e.target.matches && e.target.matches(".gp-search input");
+    if (e.key === "Escape") {
+      e.preventDefault(); e.stopPropagation();
+      if (find && e.target.value) { e.target.value = ""; S.gQuery = ""; paintList(); return; }
+      setGarageOpen(false); el.garage.querySelector(".gbtn")?.focus(); return;
+    }
+    if (find && e.key === "Enter") { e.preventDefault(); const first = el.gpanel.querySelector(".gp-pick"); if (first) { pickCar(first.dataset.id); setGarageOpen(false); } return; }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const picks = [...el.gpanel.querySelectorAll(".gp-pick")];
+    if (find) { if (e.key === "ArrowDown" && picks[0]) { e.preventDefault(); picks[0].focus(); } return; }
+    const i = picks.indexOf(e.target.closest(".gp-pick")), box = el.gpanel.querySelector(".gp-find:not([hidden]) input");
+    if (i === 0 && e.key === "ArrowUp" && box) { e.preventDefault(); box.focus(); return; }
+    const to = picks[Math.min(picks.length - 1, Math.max(0, (i < 0 ? 0 : i + (e.key === "ArrowDown" ? 1 : -1))))];
+    if (to) { e.preventDefault(); to.focus(); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.gOpen) setGarageOpen(false); });
+  window.addEventListener("resize", () => { if (S.gOpen) placeGarage(); });
   const openSettings = () => {
     const btn = document.querySelector('[data-testid="stExpandSidebarButton"]') || document.querySelector('[data-testid="stSidebarCollapsedControl"] button') || document.querySelector('[data-testid="stSidebarCollapsedControl"]');
     if (btn) btn.click();
@@ -1050,7 +1372,7 @@ function create(root) {
       `<button type="button" class="tab" data-tab="details">Edit and print ↓</button>`;
   }
   el.tabs.onclick = (e) => { const b = e.target.closest(".tab"); if (!b) return; if (b.dataset.tab === "details") { const t = document.querySelector(".st-key-details"); if (t) t.scrollIntoView({ behavior: "smooth", block: "start" }); } else openSheet(b.dataset.tab); };
-  function openSheet(tab) { S.tab = tab; renderSheet(); el.sheet.classList.add("open"); el.sheet.setAttribute("aria-hidden", "false"); el.scrim.hidden = false; el.pop.hidden = true; }
+  function openSheet(tab) { setGarageOpen(false); S.tab = tab; renderSheet(); el.sheet.classList.add("open"); el.sheet.setAttribute("aria-hidden", "false"); el.scrim.hidden = false; el.pop.hidden = true; }
   function closeSheet() { S.tab = ""; el.sheet.classList.remove("open"); el.sheet.setAttribute("aria-hidden", "true"); el.scrim.hidden = true; }
   $(".close").onclick = closeSheet; el.scrim.onclick = closeSheet;
   el.sheetTabs.onclick = (e) => { const b = e.target.closest(".tab"); if (b) { S.tab = b.dataset.tab; renderSheet(); } };
@@ -2009,12 +2331,20 @@ function create(root) {
     /* Choosing another car takes the server two passes: one that saves the car on screen, then one that shows
        the car chosen. The first still describes the old car, so drawing it would flip the screen back before
        it flips forward. Wait for the second. */
-    if (S.switching && d.busy) {
+    /* The same holds for a page that shows a car already left behind (the arrows tapped twice quickly: the first
+       switch lands while the second is on its way). Drawing it would flip back before the last car chosen arrives.
+       If that car never arrives, the page is drawn as it is after ten seconds. */
+    const want = S.switching && S.switching !== "-" ? S.switching : "";
+    const shown = ((d.garage || []).find((c) => c.active) || {}).id || "";
+    const behind = !!want && shown !== want && (d.garage || []).some((c) => c.id === want) && Date.now() - (S.switchAt || 0) < 10000;
+    if (S.switching && (d.busy || behind)) {
       S.waiting = false; clearTimeout(S.waitTimer);
       if (d.error) toast(d.error, true, 12000); else if ((d.notices || []).length) toast(d.notices.join(" "), false, 12000);
+      if (behind && !d.busy) { clearTimeout(S.heldTimer); S.heldTimer = setTimeout(() => { if (S.switching === want) { S.switching = ""; S.update(d); } }, 10000); }
       pump(); return;
     }
-    S.switching = "";
+    clearTimeout(S.heldTimer);
+    S.switching = ""; S.dropping = "";
     S.d = d; S.waiting = false; clearTimeout(S.waitTimer);
     /* The app restarted underneath this page (a new version went out, or it had been asleep). The server has
        forgotten the key, the settings, the cars and anything it was working on, so bring them back and send

@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const { execSync, spawn } = require('child_process');
+const ui = require('./garage_ui.js');
 let pagesOut = [];
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -17,7 +18,7 @@ let pagesOut = [];
     await p.goto('http://localhost:8766/', { waitUntil: 'domcontentloaded', timeout: 90000 }); await p.waitForTimeout(18000);
     if (key) { await p.locator('.dockbar input[type=password]').fill(key); await p.locator('.dockbar .go').click(); await p.waitForTimeout(7000); }
     return p; };
-  const see = async (p) => ({ chips: (await p.locator('.garage .chip').allInnerTexts()).map((t) => t.trim()), head: (await p.locator('.head').innerText()).replace(/\s+/g, ' ').slice(0, 70),
+  const see = async (p) => ({ chips: await ui.names(p), head: (await p.locator('.head').innerText()).replace(/\s+/g, ' ').slice(0, 70),
     tabs: (await p.locator('.tabs .tab').allInnerTexts()).slice(1, 3).map((t) => t.replace(/\s+/g, ' ')) });
   // One device draws at a time: the others wait on an empty page, as a phone in a pocket would. Coming back is a fresh visit.
   let exc = 0;
@@ -55,7 +56,7 @@ let pagesOut = [];
   log('3 B changed the miles, A reloaded', three);
 
   // A removes the car; B reloads: gone there too, and B's own browser copy does not bring it back
-  await A.locator('.garage .chipx').click(); await A.waitForTimeout(400); await A.locator('.garage .chipx').click(); await A.waitForTimeout(6000);
+  await ui.removeOnScreen(A); await A.waitForTimeout(4800);
   const afterRemove = await dump();
   await park(A);
   await reload(B);

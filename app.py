@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import hashlib
 import html
 import importlib
 import io
@@ -21,6 +22,7 @@ from urllib.parse import quote_plus
 
 import pandas as pd
 import streamlit as st
+from PIL import Image, ImageOps
 
 import bat
 import calc
@@ -2524,16 +2526,40 @@ ss["garage"][ss["active"]] = {
 this_car = export_deal(ss["garage"][ss["active"]])
 
 
-def short_name(deal_car: dict) -> str:
-    name = " ".join(str(deal_car.get(k) or "").strip() for k in ("model", "trim")).strip()
-    return name or calc.car_title(deal_car) or "New car"
+def garage_thumb(entry: dict, shown: bytes | None = None) -> str:
+    """A small picture of a car for the garage list: the photo on screen, else the one you added, else its listing
+    photo if this server already fetched it (nothing is fetched for the list). Made once per picture."""
+    source = shown or as_bytes(entry.get("car_photo")) or previews.cached_photo(str((entry.get("car") or {}).get("url") or ""))
+    if not source:
+        return ""
+    made = ss.setdefault("thumbs", {})
+    key = hashlib.md5(source).hexdigest()
+    if key not in made:
+        try:
+            image = Image.open(io.BytesIO(source)).convert("RGB")
+            image = ImageOps.fit(image, (144, 108), Image.Resampling.LANCZOS, centering=(0.5, 0.55))
+            out = io.BytesIO()
+            image.save(out, "JPEG", quality=72, optimize=True)
+            made[key] = showcase.data_url(out.getvalue())
+        except Exception:
+            made[key] = ""
+        while len(made) > 80:
+            made.pop(next(iter(made)))
+    return made[key]
 
 
-garage_chips, kept = [], []
+running = my_job() if my_job() is not None and not my_job().done else None
+if ss["want_photos"]:                                        # the other cars' listing photos, for the garage list
+    previews.warm([str((ss["garage"][c].get("car") or {}).get("url") or "") for c in ss["garage_order"]
+                   if c != ss["active"] and not as_bytes(ss["garage"][c].get("car_photo"))], 1100)
+garage_cars, kept = [], []
 for car_id in ss["garage_order"]:
     entry = ss["garage"][car_id]
-    garage_chips.append({"id": car_id, "active": car_id == ss["active"],
-                         "label": ("Sample: " if entry.get("sample") else "") + short_name(entry.get("car") or {})})
+    garage_cars.append({"id": car_id, "active": car_id == ss["active"], "sample": bool(entry.get("sample")),
+                        "car": entry.get("car") or {}, "comps": entry.get("comps") or [],
+                        "thumb": garage_thumb(entry, photo_bytes if car_id == ss["active"] else None),
+                        "working": bool(running is not None and running.car_id == car_id),
+                        "at": ss["car_at"].get(car_id) or 0})
     if not entry.get("sample") and not is_blank(entry):      # a blank car is not worth keeping on the device
         facts = plain(entry)
         mark = sync.digest(facts)
@@ -2583,7 +2609,7 @@ with stage_box:
     STAGE(
         data=json.dumps(stage.build_payload(
             car, comps, offer, settings, flags=flags, photo=photo_bytes, photo_own=bool(own_photo),
-            comp_images=comp_images, comp_photos=ss["comp_photos"], garage=garage_chips,
+            comp_images=comp_images, comp_photos=ss["comp_photos"], garage=stage.garage_view(garage_cars),
             # nothing is saved to the device from a pass that is about to add, switch or remove cars: it is not the garage yet
             persist=None if ss["fresh"] or ss.get("_garage_actions") else {"cars": kept, "active": ss["active"]},
             detailed=bool(ss["detailed_car"]))),

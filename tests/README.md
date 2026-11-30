@@ -11,6 +11,8 @@ API key is needed:
 | `site.py` (`/bat/...`) | Bring a Trailer: a make's page naming its model pages, a model page carrying every auction, an auction's own page. The app is pointed at it with `DEALSHEET_BAT_URL`, so no test asks the real site for anything. |
 | `fake_db.py` | The garage store (the two functions of `tools/garage_store.sql`), kept in memory. Only the `shared` and `cutshort_shared` tests start the app with it. |
 
+`garage_ui.js` is not a test: it is how the tests read the garage list, pick another car and remove one (on a
+phone-sized page the bins show after Edit is tapped).
 `shared.js` plays two devices with one key (the car appears on the second with no search, the newer copy
 wins, a removed car stays removed, another key sees nothing, the store goes down and comes back).
 `cutshort.js` starts the app so that it waits before drawing a car it has just loaded, and taps the page

@@ -584,6 +584,11 @@ def _cached(url: str, max_width: int) -> tuple[bool, bytes | None]:
     return True, image
 
 
+def cached_photo(url: str, max_width: int = 1100) -> bytes | None:
+    """The photo already fetched for this link, if there is one. Never fetches."""
+    return _cached(url, max_width)[1] if url else None
+
+
 def _store(url: str, max_width: int, image: bytes | None) -> None:
     with _lock:
         if len(_cache) >= MAX_CACHE:
@@ -626,6 +631,29 @@ def fetch_many(urls, max_width: int = 560, budget: float = 12.0) -> dict[str, by
             _store(futures[future], max_width, None)     # too slow: skip it for now
         pool.shutdown(wait=False, cancel_futures=True)
     return found
+
+
+_warming: set[tuple[str, int]] = set()
+
+
+def warm(urls, max_width: int = 1100) -> None:
+    """Look up these links' photos in the background, so the next page that asks has them. Returns at once; a
+    link already looked up, or being looked up, is left alone."""
+    todo = [url for url in dict.fromkeys(u for u in urls if u) if not _cached(url, max_width)[0]]
+    with _lock:
+        todo = [url for url in todo if (url, max_width) not in _warming]
+        _warming.update((url, max_width) for url in todo)
+    if not todo:
+        return
+
+    def run() -> None:
+        try:
+            fetch_many(todo, max_width, budget=30.0)
+        finally:
+            with _lock:
+                _warming.difference_update((url, max_width) for url in todo)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def crop_fraction(image_bytes: bytes, box, max_width: int = 1100) -> bytes | None:

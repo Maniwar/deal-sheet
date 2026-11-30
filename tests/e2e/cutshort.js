@@ -3,6 +3,7 @@
 // Before the fix, the browser's older fields then replaced the car: the sample was saved under the car's name.
 // Run as cutshort_shared.js the same happens with the garage store on, where the wrong car would have gone to every device.
 const { chromium } = require('playwright');
+const ui = require('./garage_ui.js');
 const shared = /shared/.test(process.argv[1]);
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
@@ -13,7 +14,7 @@ const shared = /shared/.test(process.argv[1]);
   const p = await ctx.newPage(); p.on('pageerror', e => errs.push(String(e).slice(0, 200)));
   const saved = async () => (shared ? (await (await fetch('http://127.0.0.1:8895/dump')).json()).saved.map((s) => s[1] + ' ' + s[2]) : []);
   const savedIds = async () => (shared ? (await (await fetch('http://127.0.0.1:8895/dump')).json()).saved.map((s) => String(s[0]).slice(0, 6) + ':' + s[1]) : []);
-  const see = async () => ({ chips: (await p.locator('.garage .chip').allInnerTexts()).map((t) => t.trim()), head: (await p.locator('.head .title').innerText()).replace(/\s+/g, ' ') + ' · ' + (await p.locator('.head .sub').innerText()).replace(/\s+/g, ' ').slice(0, 44) });
+  const see = async () => ({ chips: await ui.names(p), head: (await p.locator('.head .title').innerText()).replace(/\s+/g, ' ') + ' · ' + (await p.locator('.head .sub').innerText()).replace(/\s+/g, ' ').slice(0, 44) });
   const wrong = [];
   const check = (step, state, onScreen) => {                 // the car must still be the car: by name in the garage, on screen, and in what was sent to the store
     if (!state.chips.includes('M2 Competition') || state.chips.includes('911 Carrera S')) wrong.push(step + ': garage shows ' + state.chips.join(', '));
@@ -38,7 +39,7 @@ const shared = /shared/.test(process.argv[1]);
   log('4 reloaded quietly', check(4, { ...(await see()), sentToStore: await saved() }, /M2 Competition/));
   // switching between cars with taps arriving mid-run
   for (let k = 0; k < 2; k++) {
-    await p.locator('.garage .chip:not(.on):not(.add)').first().click();
+    await ui.pickOther(p);
     for (let i = 0; i < 24; i++) { await p.waitForTimeout(250); await flip(); }
     await p.waitForTimeout(5000);
     log('5 switched car with taps arriving mid-run', check(5, await see(), k ? /M2 Competition/ : /911 Carrera S/));

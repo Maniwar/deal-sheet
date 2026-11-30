@@ -202,10 +202,28 @@ what that car has been selling for and gives you a typical sale price, the comps
 - **What each site gave.** "What the search found" lists every site that was searched with the
   number of cars it gave, or the reason it did not finish, and **Every step of the last search**
   opens the full list of searches that were run.
-- **Garage.** Each car you add is a chip at the top. Tap one to switch. The sample car stays until
-  you remove it; **Remove this car** is at the bottom of Car details. Cars are saved in this
-  browser on this device. With the shared garage set up (see "One garage on every device"), a
-  phone and a computer that use the same key show the same cars.
+- **Garage.** The **Garage** button at the top shows how many cars you have and opens the list of
+  them. Cars are grouped by make and model (all your 911s together, then your M2s), the newest model
+  year first. Each row has the car's photo, year, trim, gearbox, miles, who is selling it and where,
+  the asking price, and how far that sits above or below the median of the sales found for it, so
+  two cars of the same model are easy to tell apart. A car you typed in by name, with no listing, is
+  marked **Market check** and shows what it typically sells for. A car with the same VIN or listing
+  link as another one is marked **Copy**, so duplicates are easy to clear out. Tap a row to show that
+  car. **Add a car** is at the top right and at the foot of the list. The sample car stays until you
+  remove it. Cars are saved in this browser on this device. With the shared garage set up (see "One
+  garage on every device"), a phone and a computer that use the same key show the same cars. The
+  photos in the list are the ones this server has already loaded; the others are fetched quietly in
+  the background and appear the next time the list opens.
+- **Finding a car.** With three or more cars the list has a search box: type any part of a car
+  ("orlando", "manual 911", the seller's name, a color, a VIN) and only the cars with every word
+  stay. Enter shows the first one. **Sort** puts the list in another order: **Model** (grouped, as
+  above), **Price** (lowest first; a market check by its typical sale), **Deal** (furthest under the
+  sales first, measured as a share of what the car sells for, so a cheap car and a dear one compare
+  fairly) or
+  **Recent** (the car you last worked on first). The order you choose is kept on this device. The
+  arrows beside the Garage button step to the previous or next car in that same order, and the
+  number between them says where you are (3/7). Tapping them quickly goes straight to the last car
+  chosen, without showing each one on the way.
 - **Edit and print**, below the main screen: correct any detail of the car, the comps or the offer
   by hand, and make the PDF. The PDF prints every link in full beside a large QR code. The seller
   copy leaves out your target, walk-away price and notes.
@@ -318,13 +336,15 @@ of the screen; a link beside it opens the Claude Console keys page
   card keeps the VIN and miles and now opens the page you gave, with the other site named in
   its note. Dealers' own pages are often missing from a search because the listing sites show
   the car without naming the dealer.
-- **Removing a car.** The car on screen carries a small cross beside its name in the row at the
-  top. Tap it, then tap **Remove?** to take the car out of the garage (Car details has the same
-  button). It is removed from this device too, so it does not come back. A search still running
-  for a removed car is left to finish and its results are dropped.
+- **Removing a car.** Every row in the garage has a bin. On a phone, tap **Edit** at the top of the
+  list to show them. Tap a bin, then tap **Remove?** to take that car out of the garage; it does not
+  have to be the car on screen, and the list stays open so you can clear out several. Car details
+  has the same button for the car on screen. A removed car is removed from this device too, so it
+  does not come back. A search still running for a removed car is left to finish and its results
+  are dropped.
 - **A blank car is only a place to start.** When the garage is empty the app shows one blank
   car. It is never saved to the device or brought back, it goes as soon as it is not the car on
-  screen and a real car exists, and it has a cross of its own whenever there is another car.
+  screen and a real car exists, and it has a bin of its own whenever there is another car.
 - **A car being loaded is never lost to the next tap.** A run that is cut short by another tap,
   before it has drawn the car it was loading, keeps what it had filled in and draws it on the
   next run. Before this, the fields still showing in the browser could replace the car being
