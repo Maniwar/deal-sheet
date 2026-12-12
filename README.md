@@ -26,7 +26,9 @@ what that car has been selling for and gives you a typical sale price, the comps
   name, the credit under it says "closest model found". It is used for every car of that make and
   model in your garage. Change it or remove it in the **3D model** tab, which lists the other
   models found. If nothing in the library is the car, or you removed the model, the place where
-  the car goes shows the choices to tap instead. The app does not draw a stand-in car of its own.
+  the car goes shows the choices to tap instead. With **Concept coupe for coupes** on in Settings,
+  the library is still searched first and the concept coupe shows only for a coupe that nothing in
+  the library names.
 - **If the app restarts while you wait** (a new version went out, or it had gone to sleep), the page
   notices, reconnects your saved key, brings your cars and settings back and sends your request
   again, instead of waiting for an answer that will not come.
@@ -86,8 +88,9 @@ what that car has been selling for and gives you a typical sale price, the comps
   a for-sale page it reads the transmission from the page's own labelled field, which outranks
   what a results list said. A car whose page states the other kind is removed, and each one is
   named in "Every step of the last search" with where that was read. Cards show Manual or
-  Automatic ("on its page" when read there), and a car whose transmission nobody states is
-  flagged and ranked lower. Free text only counts when it is about the gearbox, so "owner's
+  Automatic ("on its page" when read there), and so do the comps table in **Edit and print** (its
+  **Transmission** column, which you can correct) and each comp on the PDF. A car whose
+  transmission nobody states is flagged and ranked lower. Free text only counts when it is about the gearbox, so "owner's
   manual" and "automatic rev-matching" decide nothing.
   Each comp has a button that opens that car's own page. A link that opens a list of
   results instead of one car is flagged on the screen and on the PDF, and is never offered as the

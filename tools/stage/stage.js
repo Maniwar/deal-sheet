@@ -1091,10 +1091,14 @@ function create(root) {
     if (!quiet) toast("Showing “" + m.name + "”. Drag it to look around.");
     return true;
   }
+  /* A model of the car itself always comes before the built-in concept coupe: the library is searched either way.
+     With the concept coupe on, the search runs out of sight while the coupe shows, and the coupe stays only when no
+     model names this car. Without it, the choices sit where the car will go. */
   function paintPicker(rec, chose) {
-    const d = S.d, wanted = !!d.hasCar && !S.busy && !rec && !(d.model && d.model.url), q = modelQueries().join("|");
+    const d = S.d, look = !!d.hasCar && !S.busy && !rec, builtIn = !!(d.model && d.model.url), q = modelQueries().join("|");
+    const wanted = look && !builtIn;
     root.classList.toggle("picking", wanted); el.picker.hidden = !wanted;
-    if (!wanted) return;
+    if (!look) return;
     const key = (d.modelKey || d.activeId || "") + "|" + q;
     if (pick.key !== key) Object.assign(pick, { key, car: d.modelKey || d.activeId || "", items: null, best: null, busy: false, failed: false });
     if (!pick.items && !pick.busy && !pick.failed && q) {
@@ -1108,6 +1112,7 @@ function create(root) {
           paintLive();
         });
     }
+    if (!wanted) return;                                           /* the concept coupe shows while the search runs */
     const more = '<button type="button" class="p-more">Search or load a file</button>';
     el.picker.innerHTML = pick.items && pick.items.length
       ? `<div class="p-head"><span>${chose ? "Pick a 3D model of this car" : "None of these names this car. Pick one"}</span>${more}</div><div class="p-row">${pick.items.slice(0, 12).map((m) => modelTile(m)).join("")}</div>`
@@ -1162,7 +1167,7 @@ function create(root) {
       `<div class="linkrow"><input type="url" class="linkbox linkurl" placeholder="or paste a link to a .glb file" inputmode="url"><button type="button" class="btn ghost loadlink">Load</button></div>` +
       `<div class="hintbox">Your choice is kept in this browser, on this device only. Nothing is uploaded to the app or stored in it, and it is used for every ${esc(name)} in your garage. Use models you have the right to use, and keep the artist's credit.</div>` +
       `<div class="tiny"><a href="${esc(site)}" target="_blank" rel="noopener">Open the full library ${ARROW}</a>${skToken() ? ' · <button type="button" class="textbtn skforget">Forget my Sketchfab token</button>' : ""}</div>` +
-      (d.canDetail ? `<h3>Built-in car</h3><div class="choice"><button type="button" class="btn ghost${d.detailed ? "" : " on"}" data-detail="0">None</button><button type="button" class="btn ghost${d.detailed ? " on" : ""}" data-detail="1">Concept coupe</button></div>` : "");
+      (d.canDetail ? `<h3>Built-in car</h3><div class="tiny">Shown for a coupe only when no 3D model of the car itself turns up.</div><div class="choice"><button type="button" class="btn ghost${d.detailed ? "" : " on"}" data-detail="0">None</button><button type="button" class="btn ghost${d.detailed ? " on" : ""}" data-detail="1">Concept coupe</button></div>` : "");
     const file = el.sheetBody.querySelector(".glb"), refresh = () => { renderModelTab(); paintLive(); if (S.scene) S.scene.reload(S.d); };
     const keep = async (buf, label, credit) => {
       if (buf.byteLength > 80 * 1048576) { toast("That model is over 80 MB, which is too heavy for a phone. Pick a smaller one.", true); return false; }

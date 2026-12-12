@@ -65,6 +65,7 @@ NUMBER_FIELDS = {"year", "miles", "price", "msrp"}
 EDIT_FIELDS = ("year", "make", "model", "trim", "body", "transmission", "drivetrain", "miles", "price", "vin",
                "exterior", "interior", "seller", "location", "history", "options")
 SELLER_TYPES = ["", "dealer", "private", "auction"]
+GEARBOXES = {"not stated": "Not stated", "manual": "Manual", "automatic": "Automatic"}     # saved as '', manual, automatic
 COMP_COLUMNS = ["use", "status", "price", "miles", "title", "date", "source", "url", "note", "link_ok", "img", "options", "vin",
                 "available", "seen", "seen_on", "seen_why", "body", "history", "aside", "gearbox", "gear_seen"]
 DOT = " \u00b7 "
@@ -1319,6 +1320,8 @@ def comps_frame(comps: list[dict]) -> pd.DataFrame:
         frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("Int64")
     for column in ("status", "title", "date", "source", "url", "note", "img", "options", "vin", "available", "seen", "seen_on", "seen_why", "body", "history", "aside", "gearbox", "gear_seen"):
         frame[column] = frame[column].astype("string").fillna("")
+    # the gearbox the app goes by: the one recorded or read off the comp's page, else what its title and note say
+    frame["gearbox"] = pd.Series([calc.comp_gearbox(comp) or "not stated" for comp in comps], dtype="string") if comps else frame["gearbox"]
     return frame
 
 
@@ -2167,8 +2170,9 @@ with st.sidebar:
     st.toggle("Load photos from listing pages", key="want_photos",
               help="Fetches each link's preview image, where the site allows it. Turn off to skip those requests.")
     st.toggle("Concept coupe for coupes", key="detailed_car",
-              help="Shows a detailed, credited concept car (a 4 MB download) for coupes instead of the simple "
-                   "shape. Your own 3D file, loaded in the 3D model tab, always comes first.")
+              help="Shows a detailed, credited concept car (a 4 MB download) for a coupe when no 3D model of the "
+                   "car itself turns up, instead of the simple shape. A model of the car from the library, or your "
+                   "own 3D file loaded in the 3D model tab, always comes first.")
 
     st.markdown("### Garage file")
     st.caption("Your cars are saved in this browser and come back when you reopen the app. Save the garage to a "
@@ -2305,13 +2309,18 @@ with tab_comps:
             comps_frame(ss["comps_base"]),
             key=f"comps_editor_{ss['comps_ver']}",
             num_rows="dynamic", hide_index=True, width="stretch",
-            column_order=["use", "status", "price", "miles", "title", "body", "history", "vin", "date", "source", "available", "url", "options", "note"],
+            column_order=["use", "status", "price", "miles", "title", "gearbox", "body", "history", "vin", "date", "source", "available", "url", "options", "note"],
             column_config={
                 "use": st.column_config.CheckboxColumn("Use", default=True, width="small"),
                 "status": st.column_config.SelectboxColumn("Status", options=list(calc.STATUSES), default="sold", required=True),
                 "price": st.column_config.NumberColumn("Price", format="dollar", min_value=0, step=100, required=True),
                 "miles": st.column_config.NumberColumn("Miles", format="localized", min_value=0, step=100),
                 "title": st.column_config.TextColumn("Vehicle", width="medium"),
+                "gearbox": st.column_config.SelectboxColumn(
+                    "Transmission", options=list(GEARBOXES), format_func=GEARBOXES.get, default="not stated",
+                    help="Manual or automatic. PDK, DCT, Tiptronic and every other self-shifting gearbox count as "
+                         "automatic. Taken from the car's own page when it says, else from its title. A sale with the "
+                         "other gearbox is a different sale: set it here when the app has it wrong."),
                 "date": st.column_config.TextColumn("Date"),
                 "source": st.column_config.TextColumn("Source"),
                 "url": st.column_config.TextColumn("Link", width="medium"),
@@ -2339,16 +2348,18 @@ with tab_comps:
             new_date = b.text_input("Date", placeholder="Jun 22, 2026")
             new_source = c.text_input("Source", placeholder="Bring a Trailer")
             new_url = st.text_input("Link", help="The car's own page, not a results page.")
-            a, b = st.columns(2)
-            new_vin = a.text_input("VIN", help="Left blank, it is read from the link when the link contains it.")
-            new_options = b.text_input("Options", placeholder="Sport Chrono, sport exhaust")
+            a, b, c = st.columns(3)
+            new_gearbox = a.selectbox("Transmission", list(GEARBOXES), format_func=GEARBOXES.get,
+                                      help="Left as Not stated, it is read from the vehicle's name when that says.")
+            new_vin = b.text_input("VIN", help="Left blank, it is read from the link when the link contains it.")
+            new_options = c.text_input("Options", placeholder="Sport Chrono, sport exhaust")
             new_note = st.text_input("Note")
             if st.form_submit_button("Add comp", type="primary"):
                 if calc.to_int(new_price):
                     row = calc.clean_comp({"status": new_status, "price": new_price, "miles": new_miles,
                                            "title": new_title or calc.car_title(car), "date": new_date,
                                            "source": new_source, "url": new_url, "note": new_note,
-                                           "vin": new_vin, "options": new_options})
+                                           "vin": new_vin, "options": new_options, "gearbox": new_gearbox})
                     ss["_pending"] = {"add_comps": [row], "keep": comps}
                     st.rerun()
                 else:

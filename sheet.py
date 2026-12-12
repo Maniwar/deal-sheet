@@ -23,7 +23,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdfcanvas
 
-from calc import (STATUS_LABEL, car_facts, car_title, comp_stats, host_of, marketplace_find, money,
+from calc import (STATUS_LABEL, car_facts, car_title, comp_gearbox, comp_stats, host_of, marketplace_find, money,
                   monthly_payment, out_the_door, price_axis, short_money, link_kind, source_name)
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
@@ -474,6 +474,9 @@ class _Sheet:
 
     def card_text(self, comp, url, text_w):
         meta = []
+        gear = comp_gearbox(comp)
+        if gear:
+            meta.append(gear.capitalize())
         if comp.get("miles"):
             meta.append(f"{comp['miles']:,} mi")
         if comp.get("date"):
