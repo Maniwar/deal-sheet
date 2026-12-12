@@ -93,7 +93,9 @@ what that car has been selling for and gives you a typical sale price, the comps
   what a results list said. A car whose page states the other kind is removed, and each one is
   named in "Every step of the last search" with where that was read. Cards show Manual or
   Automatic ("on its page" when read there), and so do the comps table in **Edit and print** (its
-  **Transmission** column, which you can correct) and each comp on the PDF. A car whose
+  **Transmission** column, which you can correct) and each comp on the PDF. The table's **Link**
+  column shows each comp's site; one click opens the page in a new tab, and a double-click edits
+  the address. A car whose
   transmission nobody states is flagged and ranked lower. Free text only counts when it is about the gearbox, so "owner's
   manual" and "automatic rev-matching" decide nothing.
   Each comp has a button that opens that car's own page. A link that opens a list of

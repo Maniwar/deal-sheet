@@ -2323,7 +2323,9 @@ with tab_comps:
                          "other gearbox is a different sale: set it here when the app has it wrong."),
                 "date": st.column_config.TextColumn("Date"),
                 "source": st.column_config.TextColumn("Source"),
-                "url": st.column_config.TextColumn("Link", width="medium"),
+                "url": st.column_config.LinkColumn(
+                    "Link", width="medium", display_text=r"https?://(?:www\.)?([^/?#]+)",
+                    help="Click to open the listing or sale in a new tab. Double-click to change the address."),
                 "options": st.column_config.TextColumn("Options", width="medium"),
                 "body": st.column_config.TextColumn("Body", help="Coupe, Cabriolet, Targa and so on."),
                 "history": st.column_config.TextColumn("History", help="Accidents, damage or title: Clean Carfax, Accident reported."),
