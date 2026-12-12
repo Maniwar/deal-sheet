@@ -22,7 +22,11 @@ what that car has been selling for and gives you a typical sale price, the comps
   2+2", then "Lotus Evora 400", then "Lotus Evora"), because a full name often finds nothing. A
   model fits when its name gives the model, or when its page says it is that car, or, failing
   both, when its name gives the nameplate; trim, year and body style then decide, and a model
-  named as another version (a GT430 for a 400) is marked down. When the model is not the car by
+  named as another version (a GT430 for a 400) is marked down, as is a race car (Enduro, Cup,
+  livery) or a model lifted from a game or drawn as a cartoon. A model whose tags list several
+  body styles counts as the right body when one of them is the car's. A model the app picked by
+  itself under older rules is looked at once more and replaced when a better one turns up; one you
+  picked is never replaced. When the model is not the car by
   name, the credit under it says "closest model found". It is used for every car of that make and
   model in your garage. Change it or remove it in the **3D model** tab, which lists the other
   models found. If nothing in the library is the car, or you removed the model, the place where

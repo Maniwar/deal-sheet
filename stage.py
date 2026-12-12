@@ -1900,11 +1900,11 @@ function create(root) {
   const skWords = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9.]+/g, " ").split(" ").map((w) => w.replace(/^\.+|\.+$/g, "")).filter(Boolean);
   const SK_BODY = { coupe: "coupe", cabriolet: "open", convertible: "open", cabrio: "open", roadster: "open", spyder: "open", spider: "open", speedster: "open", volante: "open", targa: "targa", sedan: "sedan", saloon: "sedan", wagon: "wagon", estate: "wagon", avant: "wagon", touring: "wagon", hatchback: "hatch", suv: "suv", pickup: "truck" };
   const SK_PARTS = new Set("wheel wheels rim rims steering engine seat seats logo badge emblem key keychain tire tires tyre tyres caliper brake brakes exhaust headlight headlights taillight taillights bumper spoiler chassis cockpit dashboard gearbox garage showroom diorama pack collection".split(" "));
-  const SK_ODD = new Set("wrecked crashed destroyed damaged rusty abandoned burnt police taxi lego toy cartoon rally drift widebody liberty rocket livery concept".split(" "));
+  const SK_ODD = new Set("wrecked crashed destroyed damaged rusty abandoned burnt police taxi lego toy cartoon rally drift widebody liberty rocket livery concept enduro race racing racecar track cup".split(" "));     /* in a model's name: not the road car */
   const SK_FILLER = new Set("the a an of by and for with in 3d model car cars vehicle free hd hq high mid poly rigged game ready pbr real racing 3 2 edition version new".split(" "));
   const SK_MAKES = new Set("acura alfa aston audi bentley bmw bugatti buick cadillac chevrolet chevy chrysler citroen dodge ferrari fiat ford genesis gmc honda hyundai infiniti jaguar jeep kia koenigsegg lamborghini lancia lexus lincoln lotus maserati mazda mclaren mercedes mini mitsubishi nissan opel pagani peugeot pontiac porsche renault rolls saab subaru suzuki tesla toyota volkswagen vw volvo".split(" "));
   const SK_GENERIC = new Set("model series class type".split(" "));
-  const SK_STYLE = new Set("ink sketch silhouette wireframe hologram stylized stylised voxel pixel papercraft clay".split(" "));
+  const SK_STYLE = new Set("ink sketch silhouette wireframe hologram stylized stylised voxel pixel papercraft clay toon roblox minecraft blockbench asphalt asphalt8 gameloft".split(" "));     /* drawn in another style, or lifted from a game */
   function carWords() {
     const e = S.d.edit || {}, trim = skWords(e.trim).filter((w) => !/^\d$/.test(w) && !SK_BODY[w] && !["base", "standard", "package", "pack"].includes(w));
     const car = { make: skWords(e.make), model: skWords(e.model), trim, year: +e.year || 0, kind: "" };
@@ -1941,8 +1941,10 @@ function create(root) {
     if (car.trim.length && !car.trim.some(inName) && spare.length) fit -= 5;        /* it names another version: a GT4 for a GTS, a GT430 for a 400 */
     const years = name.concat(tags).filter((w) => /^(19[5-9]\d|20[0-3]\d)$/.test(w)).map(Number);
     if (car.year && years.length) { const gap = Math.min(...years.map((y) => Math.abs(y - car.year))); fit += gap <= 2 ? 4 - gap : gap === 3 ? 0.5 : -Math.min(gap, 10) * 0.4; }
-    const kinds = name.concat(tags).filter((w) => SK_BODY[w] && !car.all.has(w)).map((w) => SK_BODY[w]);
-    const wrongBody = !!car.kind && kinds.length > 0 && !kinds.includes(car.kind);      /* a wagon for a sedan, a cabriolet for a coupe */
+    /* a wagon for a sedan, a cabriolet for a coupe. Tags are often a heap of words ("suv, coupe, vintage" on a coupe),
+       so a model whose name or tags also give this car's body is not the wrong one. */
+    const kinds = name.concat(tags).filter((w) => SK_BODY[w]).map((w) => SK_BODY[w]);
+    const wrongBody = !!car.kind && kinds.length > 0 && !kinds.includes(car.kind);
     if (car.kind && kinds.length) fit += wrongBody ? -4 : 1;
     fit -= Math.min(name.filter((w) => SK_ODD.has(w) && !car.all.has(w)).length, 3) * 2;
     if (name.concat(tags).some((w) => SK_STYLE.has(w))) fit -= 3;
@@ -1982,7 +1984,7 @@ function create(root) {
   }
   const modelTile = (m, cls) => `<button type="button" class="skitem${cls || ""}" data-uid="${esc(m.uid)}">${m.thumb ? `<img src="${esc(m.thumb)}" alt="" loading="lazy">` : '<span class="noimg"></span>'}<b>${esc(m.name)}</b><span>${esc(m.author)}${m.size ? " · " + mb(m.size) : ""}</span></button>`;
   async function showModel(m, quiet) {
-    try { await store.set(modelSlot(), { embed: m.uid, name: m.name, author: m.author, url: m.url || skSite() + "/3d-models/" + m.uid, down: m.down, auto: !!quiet, near: !!quiet && !(m.rate && m.rate.full) }); }
+    try { await store.set(modelSlot(), { embed: m.uid, name: m.name, author: m.author, url: m.url || skSite() + "/3d-models/" + m.uid, down: m.down, auto: !!quiet, near: !!quiet && !(m.rate && m.rate.full), v: PICK_V }); }
     catch (e) { if (!quiet) toast("That choice could not be saved on this device.", true); return false; }
     paintLive(); if (S.scene) S.scene.reload(S.d);
     if (!quiet) toast("Showing “" + m.name + "”. Drag it to look around.");
@@ -2017,6 +2019,21 @@ function create(root) {
     el.picker.querySelectorAll(".skitem").forEach((b) => { b.onclick = () => { const m = (pick.items || []).find((x) => x.uid === b.dataset.uid); if (m) showModel(m); }; });
     const btn = el.picker.querySelector(".p-more"); if (btn) btn.onclick = () => openSheet("model");
   }
+  /* A model the app picked by itself under older matching rules is looked at once more: the library is asked
+     afresh, and the best match now replaces it when that is another model. It stays on screen meanwhile, and
+     stays for good when the library cannot be reached or names nothing better. A model you picked is never
+     touched. */
+  const PICK_V = 2, rechecked = new Set();
+  async function recheckAuto(rec) {
+    const slot = modelSlot();
+    if (!rec || !rec.auto || !rec.embed || rec.v === PICK_V || rechecked.has(slot)) return;
+    rechecked.add(slot);
+    let got = null;
+    try { got = await gatherModels(); } catch (e) { rechecked.delete(slot); return; }
+    if (slot !== modelSlot()) return;                                          /* another car is on screen by now */
+    if (got.best && got.best.uid !== rec.embed) { await showModel(got.best, true); return; }
+    try { await store.set(slot, Object.assign({}, rec, { v: PICK_V })); } catch (e) { /* asked again next visit */ }
+  }
   async function paintLive() {
     const d = S.d; let rec = null;
     try { if (d.hasCar) rec = await store.get(modelSlot()); } catch (e) {}
@@ -2024,6 +2041,7 @@ function create(root) {
     const chose = !!rec && !!rec.none;               /* the person took the model away: offer choices, do not pick again */
     if (rec && !rec.embed && !rec.file) rec = null;
     if (rec && rec.embed) {
+      if (!S.busy) recheckAuto(rec);
       el.live.hidden = false; root.classList.add("live3d");
       if (liveKey !== rec.embed) { liveKey = rec.embed; startLive(frame, rec.embed); }
       const credit = $(".credit");
