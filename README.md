@@ -95,7 +95,12 @@ what that car has been selling for and gives you a typical sale price, the comps
   Automatic ("on its page" when read there), and so do the comps table in **Edit and print** (its
   **Transmission** column, which you can correct) and each comp on the PDF. The table's **Link**
   column shows each comp's site; one click opens the page in a new tab, and a double-click edits
-  the address. A car whose
+  the address.
+  A results list's word for a comp's transmission is not taken as proof. Each time the for-sale
+  pages are checked, the app also opens, once, the page of every sale and high bid whose
+  transmission no page has confirmed, and a comp whose own page states the other transmission
+  is removed, sale or listing. On Classic.com only the car's own summary line and specs are read,
+  never the row of other cars above them. A car whose
   transmission nobody states is flagged and ranked lower. Free text only counts when it is about the gearbox, so "owner's
   manual" and "automatic rev-matching" decide nothing.
   Each comp has a button that opens that car's own page. A link that opens a list of

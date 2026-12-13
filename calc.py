@@ -486,7 +486,8 @@ def clean_comp(row: dict) -> dict | None:
         "available": available,
         "body": text("body"),
         "gearbox": gearbox_kind(text("gearbox") or text("transmission")),        # 'manual', 'automatic' or '' (not stated)
-        "gear_seen": "page" if text("gear_seen") == "page" else "",              # read off the car's own page, not a results list
+        # 'page': read off the car's own page, not a results list; 'tried': its page was read and states none
+        "gear_seen": text("gear_seen") if text("gear_seen") in ("page", "tried") else "",
         "history": text("history"),
         # 'lead': set aside by the app because it cannot be opened and checked. 'mine': the buyer chose, so the app leaves it.
         "aside": text("aside") if text("aside") in ("lead", "mine") else "",

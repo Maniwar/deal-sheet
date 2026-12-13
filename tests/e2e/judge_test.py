@@ -56,4 +56,22 @@ gear_cases = [("labelled automatic", page("x", CAR + "<dl><dt>Transmission</dt><
 for name, html_, want in gear_cases:
     got = previews.judge_page(html_, U, U, "", 89000, "2020")[2]; ok = got == want; bad += not ok
     print(f"{'ok ' if ok else 'BAD'} gearbox: {name:43} -> {got or '-'}")
-print("cases:", len(cases) + len(gear_cases), "failures:", bad)
+# Classic.com: a row of other cars, each with its gearbox, sits above the car's own details. Only the car's own
+# summary line (it ends with 'See all specs') and the specs after it count.
+CV = "https://www.classic.com/veh/2021-lotus-evora-gt-scclmddn0mha21082-pdm7lZ4/"
+OTHERS = "".join(f'<div class="card"><div>2020 Lotus Evora GT</div><img src="/icons/transmission-gray.svg"><span>Manual</span><div>${p:,}</div></div>' for p in (86500, 95000, 79650))
+READER = ("# 2021 Lotus Evora GT\n2020 Lotus Evora GT ![](https://cdn.classic.com/icons/transmission-gray.svg) Manual $86,500\n"
+          "2020 Lotus Evora GT ![](https://cdn.classic.com/icons/transmission-gray.svg) Manual $95,000\n"
+          "For Sale $68,489\n![](https://cdn.classic.com/icons/mileage.png) 59,702 mi ![](https://cdn.classic.com/icons/transmission-gray.svg) Automatic [See all specs](#specs)\n"
+          "## Specs\nVIN\nSCCLMDDN0MHA21082\nTransmission\nAutomatic\n## More Lotus Evora for sale\nTransmission\nManual\n")
+classic_cases = [
+    ("Classic.com, reader text: other cars manual, this car automatic", READER, CV, "automatic"),
+    ("Classic.com, page: other cars manual, this car automatic", page("2021 Lotus Evora GT | Classic.com", OTHERS + '<div>59,702 mi</div><img src="/icons/transmission-gray.svg"><span>Automatic</span><a href="#specs">See all specs</a><div id="specs"><div>Transmission</div><div>Automatic</div></div>'), CV, "automatic"),
+    ("Classic.com, only its specs say: manual", page("2020 Lotus Evora GT | Classic.com", OTHERS + '<a href="#specs">See all specs</a><div id="specs"><div>Transmission</div><div>6-Speed Manual</div></div>'), CV, "manual"),
+    ("Classic.com, only other cars say", page("2020 Lotus Evora GT | Classic.com", OTHERS + "<div>VIN SCCLMDDN0MHA21082</div>"), CV, ""),
+    ("Classic.com market page", page("Lotus Evora market | Classic.com", OTHERS + '<a href="#specs">See all specs</a><div>Transmission: Manual</div>'), "https://www.classic.com/m/lotus/evora/gt/", ""),
+]
+for name, text, asked, want in classic_cases:
+    got = previews.judge_page(text, asked, asked, "SCCLMDDN0MHA21082", 68489, "2021", title="2021 Lotus Evora GT")[2]; ok = got == want; bad += not ok
+    print(f"{'ok ' if ok else 'BAD'} gearbox: {name:60} -> {got or '-'}")
+print("cases:", len(cases) + len(gear_cases) + len(classic_cases), "failures:", bad)

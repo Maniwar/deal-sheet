@@ -742,10 +742,20 @@ def check_listings(comps: list[dict], car: dict | None = None, say=None, only_ne
         return again and comp.get("seen") == "gone"                                          # one the app itself moved out
 
     listed = [comp for comp in comps if wanted(comp)]
-    looks = previews.listing_checks(listed)                  # every page at the same time
+    # A sale or a high bid is never opened to see whether it is for sale, but its gearbox matters as much: an
+    # automatic's sale in a manual's typical price is a wrong price. When the buyer's car states its gearbox, each
+    # one whose own page has not been read for it is opened once, for the gearbox alone (Bring a Trailer's own
+    # pages are read by their own step). The search's word for it is not enough.
+    unsure = [comp for comp in comps if calc.gearbox_kind((car or {}).get("transmission")) and comp["status"] in ("sold", "high_bid")
+              and comp["url"] and not calc.is_list_page(comp["url"]) and not calc.classic_market(comp["url"])
+              and not calc.host_of(comp["url"]).endswith("bringatrailer.com") and comp.get("gear_seen") not in ("page", "tried")
+              and comp.get("aside") != "mine" and str(comp.get("source") or "") != "Added by you"][:16]
+    looks = previews.listing_checks(listed + unsure)         # every page at the same time
     count = {"live": 0, "listed": 0, "gone": 0, "unknown": 0, "wrong": 0, "used": {}}
     retry = [comp for comp in listed if looks.get(comp["url"], ("unknown", "", "", "", "slow"))[0] == "unknown"
              and looks.get(comp["url"], ("", "", "", "", "slow"))[4] in SECOND_LOOK]
+    retry += [comp for comp in unsure if not looks.get(comp["url"], ("", "", "", "", ""))[2]       # a sale whose page could not be read
+              and looks.get(comp["url"], ("", "", "", "", "slow"))[4] in SECOND_LOOK]
     if reader and retry:
         more, count["used"] = second_look(reader, retry, say)
         for url, look in more.items():
@@ -781,6 +791,14 @@ def check_listings(comps: list[dict], car: dict | None = None, say=None, only_ne
             comp["available"] = "no"
             if "sold or gone" not in comp["note"]:
                 comp["note"] = ("The page now says it has sold or gone. " + comp["note"]).strip()
+    for comp in unsure:                          # the sales opened for their gearbox: nothing else about them changes
+        _, vin, gearbox, _, code = looks.get(comp["url"], ("unknown", "", "", "", "slow"))
+        if vin and not comp.get("vin"):
+            comp["vin"] = vin
+        if gearbox:
+            comp["gearbox"], comp["gear_seen"] = gearbox, "page"
+        elif code not in ("slow", "refused", "reader") and code not in SECOND_LOOK:
+            comp["gear_seen"] = "tried"          # its page was read and names none: not opened again for it
     kept, count["wrong"] = same_gearbox_only(car or {}, comps, say)
     if stale:
         kept = [comp for comp in kept if id(comp) not in stale]
@@ -1483,7 +1501,7 @@ def more_work(job, kind: str, what: str, the_car: dict, have: list[dict], client
         if not client and count["unknown"]:
             note += " Connect your Anthropic API key and Claude's page reader will open the ones the app could not."
         if wrong:
-            note = f"{wrong} car{'s' if wrong != 1 else ''} whose page states the other transmission {'were' if wrong != 1 else 'was'} removed. {note}".strip()
+            note = f"{wrong} comp{'s' if wrong != 1 else ''} whose own page states the other transmission {'were' if wrong != 1 else 'was'} removed. {note}".strip()
         return {"pending": {"add_comps": [], "keep": have}, "notices": [note or "There are no for-sale listings to check yet."]}
     wants_sale, refresh = what == "sale", what == "all"
     looked_out = 0                                               # auctions already held that Claude's second look takes out

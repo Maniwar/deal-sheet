@@ -358,6 +358,28 @@ def page_gearbox(page: str, words: str) -> str:
     return ""
 
 
+_CLASSIC_SUMMARY = re.compile(r"\b(manual|automatic)\b[^A-Za-z]{0,60}see all specs", re.I)
+
+
+def classic_gearbox(words: str) -> str:
+    """The transmission of the car a Classic.com car page is about, or ''.
+
+    The page sets a row of other cars, each with its own transmission, above this car's details, so only what
+    belongs to this car counts: the value in its summary line, which ends with the 'See all specs' link
+    ('59,702 mi · Automatic · See all specs'), else the first Transmission line after that link, in its specs.
+    """
+    words = words or ""
+    summary = _CLASSIC_SUMMARY.search(words)
+    if summary:
+        return calc.gearbox_kind(summary.group(1))
+    at = words.lower().find("see all specs")
+    if at >= 0:
+        first = _GEAR_LABEL.search(words, at)
+        if first:
+            return calc.gearbox_kind(first.group(1))
+    return ""
+
+
 def site_name(url: str) -> str:
     host = calc.host_of(url)
     return {"classic.com": "Classic.com", "capitalone.com": "Capital One", "carfax.com": "CARFAX", "cargurus.com": "CarGurus",
@@ -417,8 +439,12 @@ def judge_page(page: str, asked: str, final: str = "", vin: str = "", price: int
     # a list of cars, not one car's page: several VINs, or a column of prices, or many in-stock marks
     listy = len(set(labelled) | data_vins) > 2 or in_stock > 3 or (len(amounts) > 8 and not vin_here)
     stated = labelled[0] if labelled and not listy else ""
-    # Classic.com sets a row of other cars, each with its transmission, above the car's own details: nothing to trust there.
-    gearbox = page_gearbox(page, words) if not listy and host != "classic.com" else ""
+    # Classic.com sets a row of other cars, each with its transmission, above the car's own details: only the
+    # car's own summary line and specs count there, and only on a page about one car.
+    if host == "classic.com":
+        gearbox = classic_gearbox(words) if "/veh/" in urlparse(final or asked).path else ""
+    else:
+        gearbox = page_gearbox(page, words) if not listy else ""
 
     # ---- proof that it has gone
     title_text = " ".join(titles)
